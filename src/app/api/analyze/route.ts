@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const groq = new OpenAI({
+  apiKey: process.env.GROQ_API_KEY,
+  baseURL: "https://api.groq.com/openai/v1",
+});
 
 const RISK_CATEGORIES = [
   "Trade & Sanctions",
@@ -14,8 +17,8 @@ const RISK_CATEGORIES = [
 
 // Agent 1: Risk & Policy Extractor
 async function extractRisks(company: string) {
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+  const response = await groq.chat.completions.create({
+    model: "llama-3.3-70b-versatile",
     temperature: 0.3,
     messages: [
       {
@@ -99,8 +102,8 @@ async function scoreRisks(
   risks: Array<{ category: string; specificRisk: string; description: string; countries: string[] }>,
   events: Array<{ title: string; description: string; relevantRisk: string; source: string; publishedAt: string }>
 ) {
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+  const response = await groq.chat.completions.create({
+    model: "llama-3.3-70b-versatile",
     temperature: 0.3,
     messages: [
       {

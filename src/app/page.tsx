@@ -347,7 +347,7 @@ export default function Dashboard() {
                 <div className="space-y-1.5 text-[11px]">
                   <div className="flex justify-between">
                     <span className="text-gray-500">Agent 1</span>
-                    <span className="text-gray-400">GPT-4o-mini → Risk Extraction</span>
+                    <span className="text-gray-400">Llama 3.3 70B → Risk Extraction</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Agent 2</span>
@@ -355,7 +355,7 @@ export default function Dashboard() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Agent 3</span>
-                    <span className="text-gray-400">GPT-4o-mini → Risk Scoring</span>
+                    <span className="text-gray-400">Llama 3.3 70B → Risk Scoring</span>
                   </div>
                 </div>
               </div>
@@ -390,7 +390,7 @@ export default function Dashboard() {
       {/* Footer */}
       <footer className="border-t border-[#1e3a5f] px-4 py-1.5 text-[10px] text-gray-700 font-mono flex justify-between">
         <span>GEORISK TERMINAL • LTV WORKSHOP • THREE-AGENT ARCHITECTURE</span>
-        <span>POWERED BY GPT-4O-MINI + NEWSAPI</span>
+        <span>POWERED BY LLAMA 3.3 70B (GROQ) + NEWSAPI</span>
       </footer>
     </div>
   );
