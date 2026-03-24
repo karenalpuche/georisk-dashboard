@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #0a0e17;
+  --bg-secondary: #111827;
+  --bg-card: #1a2332;
+  --border: #1e3a5f;
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --accent-green: #00ff88;
+  --accent-red: #ff4444;
+  --accent-yellow: #ffaa00;
+  --accent-blue: #3b82f6;
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+}
+
+/* Bloomberg terminal scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg-primary); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #2d5a8e; }
+
+/* Glow effects */
+.glow-green { text-shadow: 0 0 10px rgba(0, 255, 136, 0.5); }
+.glow-red { text-shadow: 0 0 10px rgba(255, 68, 68, 0.5); }
+.glow-yellow { text-shadow: 0 0 10px rgba(255, 170, 0, 0.5); }
+
+/* Pulse animation for live indicator */
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+.pulse-dot { animation: pulse-dot 2s ease-in-out infinite; }
+
+/* Agent pipeline animation */
+@keyframes scan-line {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+.scan-line {
+  animation: scan-line 2s linear infinite;
+}
+
+/* Card hover */
+.risk-card {
+  transition: all 0.2s ease;
+  border: 1px solid var(--border);
+}
+.risk-card:hover {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 20px rgba(59, 130, 246, 0.1);
+}
+
+/* Score bar animation */
+@keyframes fill-bar {
+  from { width: 0%; }
+}
+.score-bar { animation: fill-bar 1s ease-out; }
