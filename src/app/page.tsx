@@ -7,9 +7,9 @@ import RiskScoreCard from "@/components/RiskScoreCard";
 import type { CompanyAnalysis, AgentStatus, ScoredRisk } from "@/lib/types";
 
 const DEMO_COMPANIES = [
-  { name: "TSMC", desc: "Taiwan Semiconductor — world's largest chip foundry, fab operations in Taiwan, expanding to US/Japan" },
-  { name: "Shein", desc: "Fast fashion e-commerce, HQ in Singapore, manufacturing in China, selling to US/EU consumers" },
-  { name: "ByteDance", desc: "TikTok parent company, Chinese tech giant with global social media operations" },
+  { name: "TSMC", url: "https://www.tsmc.com", desc: "Taiwan Semiconductor — world's largest chip foundry" },
+  { name: "Shein", url: "https://www.shein.com", desc: "Fast fashion e-commerce, HQ in Singapore, manufacturing in China" },
+  { name: "ByteDance", url: "https://www.bytedance.com", desc: "TikTok parent company, Chinese tech giant" },
 ];
 
 function getOverallColor(score: number) {
@@ -28,6 +28,7 @@ function getOverallLabel(score: number) {
 
 export default function Dashboard() {
   const [company, setCompany] = useState("");
+  const [companyUrl, setCompanyUrl] = useState("");
   const [analysis, setAnalysis] = useState<CompanyAnalysis | null>(null);
   const [agents, setAgents] = useState<AgentStatus[]>([
     { agent: "extractor", status: "idle", message: "" },
@@ -37,10 +38,11 @@ export default function Dashboard() {
   const [isRunning, setIsRunning] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
-  const runAnalysis = useCallback(async (companyName: string) => {
+  const runAnalysis = useCallback(async (companyName: string, url?: string) => {
     setIsRunning(true);
     setAnalysis(null);
     setCompany(companyName);
+    if (url) setCompanyUrl(url);
     setSelectedCategory(null);
     setAgents([
       { agent: "extractor", status: "idle", message: "" },
@@ -52,7 +54,7 @@ export default function Dashboard() {
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company: companyName }),
+        body: JSON.stringify({ company: companyName, url: url || companyUrl }),
       });
 
       const reader = response.body?.getReader();
@@ -156,25 +158,38 @@ export default function Dashboard() {
         {/* Search Bar */}
         <div className="mb-4">
           <div className="flex gap-2">
-            <div className="flex-1 relative">
-              <input
-                type="text"
-                value={company}
-                onChange={(e) => setCompany(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && company && !isRunning && runAnalysis(company)}
-                placeholder="Enter company name (e.g., TSMC, Shein, ByteDance)..."
-                className="w-full bg-[#1a2332] border border-[#1e3a5f] rounded px-4 py-2.5 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-blue-500/50 font-mono"
-                disabled={isRunning}
-              />
-              {isRunning && (
-                <div className="absolute top-0 left-0 w-full h-full overflow-hidden rounded pointer-events-none">
-                  <div className="h-0.5 w-1/3 bg-blue-500/50 scan-line" />
-                </div>
-              )}
+            <div className="flex-1 flex gap-2">
+              <div className="w-1/3 relative">
+                <input
+                  type="text"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && company && companyUrl && !isRunning && runAnalysis(company)}
+                  placeholder="Company name..."
+                  className="w-full bg-[#1a2332] border border-[#1e3a5f] rounded px-4 py-2.5 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-blue-500/50 font-mono"
+                  disabled={isRunning}
+                />
+              </div>
+              <div className="flex-1 relative">
+                <input
+                  type="url"
+                  value={companyUrl}
+                  onChange={(e) => setCompanyUrl(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && company && companyUrl && !isRunning && runAnalysis(company)}
+                  placeholder="Company URL (e.g., https://www.tsmc.com)..."
+                  className="w-full bg-[#1a2332] border border-[#1e3a5f] rounded px-4 py-2.5 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-blue-500/50 font-mono"
+                  disabled={isRunning}
+                />
+                {isRunning && (
+                  <div className="absolute top-0 left-0 w-full h-full overflow-hidden rounded pointer-events-none">
+                    <div className="h-0.5 w-1/3 bg-blue-500/50 scan-line" />
+                  </div>
+                )}
+              </div>
             </div>
             <button
-              onClick={() => company && !isRunning && runAnalysis(company)}
-              disabled={isRunning || !company}
+              onClick={() => company && companyUrl && !isRunning && runAnalysis(company)}
+              disabled={isRunning || !company || !companyUrl}
               className="px-6 py-2.5 bg-[#00ff88]/10 border border-[#00ff88]/30 rounded text-[#00ff88] text-sm font-mono hover:bg-[#00ff88]/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               {isRunning ? "ANALYZING..." : "ANALYZE"}
@@ -187,7 +202,13 @@ export default function Dashboard() {
             {DEMO_COMPANIES.map((c) => (
               <button
                 key={c.name}
-                onClick={() => !isRunning && runAnalysis(c.name)}
+                onClick={() => {
+                  if (!isRunning) {
+                    setCompany(c.name);
+                    setCompanyUrl(c.url);
+                    runAnalysis(c.name, c.url);
+                  }
+                }}
                 disabled={isRunning}
                 className="px-3 py-1 text-xs bg-[#1a2332] border border-[#1e3a5f] rounded text-gray-400 hover:text-gray-200 hover:border-gray-500 disabled:opacity-30 transition-colors font-mono"
                 title={c.desc}
@@ -368,7 +389,7 @@ export default function Dashboard() {
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div className="text-4xl mb-4 opacity-20">◆</div>
             <div className="text-gray-500 text-sm font-mono">
-              Enter a company name to analyze geopolitical risk exposure
+              Enter a company name and URL to analyze geopolitical risk exposure
             </div>
             <div className="text-gray-700 text-xs font-mono mt-2">
               Three-agent pipeline: Extract → Scrape → Score

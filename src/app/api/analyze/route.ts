@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 
-const groq = new OpenAI({
-  apiKey: process.env.GROQ_API_KEY,
-  baseURL: "https://api.groq.com/openai/v1",
-});
+function getGroq() {
+  return new OpenAI({
+    apiKey: process.env.GROQ_API_KEY || "",
+    baseURL: "https://api.groq.com/openai/v1",
+  });
+}
 
 const RISK_CATEGORIES = [
   "Trade & Sanctions",
@@ -15,15 +17,51 @@ const RISK_CATEGORIES = [
   "IP & Technology Transfer",
 ];
 
+// Fetch basic info from company URL to give the LLM context
+async function fetchCompanyContext(url: string): Promise<string> {
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; GeoRiskBot/1.0)" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return "";
+    const html = await res.text();
+    // Extract title and meta description
+    const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
+    const ogDescMatch = html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']+)["']/i);
+    const parts = [
+      titleMatch?.[1]?.trim(),
+      descMatch?.[1]?.trim(),
+      ogDescMatch?.[1]?.trim(),
+    ].filter(Boolean);
+    // Also grab some visible text (first 1000 chars of body text)
+    const bodyText = html
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 1500);
+    return `Website info: ${parts.join(" | ")}\nPage content excerpt: ${bodyText}`;
+  } catch {
+    return "";
+  }
+}
+
 // Agent 1: Risk & Policy Extractor
-async function extractRisks(company: string) {
-  const response = await groq.chat.completions.create({
+async function extractRisks(company: string, companyContext: string) {
+  const contextBlock = companyContext
+    ? `\n\nHere is context scraped from the company's website to help you understand what they do:\n${companyContext}`
+    : "";
+
+  const response = await getGroq().chat.completions.create({
     model: "llama-3.3-70b-versatile",
     temperature: 0.3,
     messages: [
       {
         role: "system",
-        content: `You are a geopolitical risk analyst. Given a company name, identify its key geopolitical risk factors.
+        content: `You are a geopolitical risk analyst. Given a company name and optional website context, identify its key geopolitical risk factors.
 
 Return a JSON array of risk factors. Each factor should have:
 - category: one of ${JSON.stringify(RISK_CATEGORIES)}
@@ -31,13 +69,14 @@ Return a JSON array of risk factors. Each factor should have:
 - description: 1-2 sentence description
 - countries: array of country names involved
 - source: what type of document/disclosure this would be found in (e.g., "10-K Filing", "Annual Report", "SEC Disclosure")
+- newsSearchTerms: 2-3 specific search terms that would find relevant NEWS articles about THIS specific risk (e.g., "TSMC chip export ban", "semiconductor sanctions China"). Be specific — generic terms return irrelevant results.
 
 Return 8-12 risk factors covering multiple categories. Be specific to this company's actual business and geographies.
 Return ONLY valid JSON array, no markdown.`,
       },
       {
         role: "user",
-        content: `Analyze geopolitical risk factors for: ${company}`,
+        content: `Analyze geopolitical risk factors for: ${company}${contextBlock}`,
       },
     ],
   });
@@ -50,8 +89,11 @@ Return ONLY valid JSON array, no markdown.`,
   }
 }
 
-// Agent 2: News Scraper - uses NewsAPI
-async function scrapeNews(risks: Array<{ category: string; specificRisk: string; countries: string[] }>) {
+// Agent 2: News Scraper - uses NewsAPI with company-specific queries
+async function scrapeNews(
+  company: string,
+  risks: Array<{ category: string; specificRisk: string; countries: string[]; newsSearchTerms?: string[] }>
+) {
   const newsApiKey = process.env.NEWS_API_KEY;
   const allEvents: Array<{
     title: string;
@@ -62,23 +104,29 @@ async function scrapeNews(risks: Array<{ category: string; specificRisk: string;
     relevantRisk: string;
   }> = [];
 
-  // Build search queries from risk factors
-  const queries = risks.slice(0, 6).map((r) => {
-    const countryTerms = r.countries.slice(0, 2).join(" OR ");
-    const riskTerms = r.specificRisk.split(" ").slice(0, 3).join(" ");
-    return { query: `${countryTerms} ${riskTerms}`, risk: r.specificRisk };
+  // Build targeted search queries from risk factors
+  const queries = risks.slice(0, 8).map((r) => {
+    // Use the LLM-generated search terms if available, otherwise fall back
+    if (r.newsSearchTerms && r.newsSearchTerms.length > 0) {
+      return { query: r.newsSearchTerms[0], risk: r.specificRisk };
+    }
+    // Fallback: company name + key risk terms
+    const riskTerms = r.specificRisk.split(" ").slice(0, 4).join(" ");
+    return { query: `${company} ${riskTerms}`, risk: r.specificRisk };
   });
 
   for (const q of queries) {
     try {
-      const url = `https://newsapi.org/v2/everything?q=${encodeURIComponent(q.query)}&sortBy=publishedAt&pageSize=3&apiKey=${newsApiKey}`;
+      const url = `https://newsapi.org/v2/everything?q=${encodeURIComponent(q.query)}&sortBy=relevancy&pageSize=5&apiKey=${newsApiKey}`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         if (data.articles) {
           for (const article of data.articles) {
+            // Skip articles with [Removed] title (NewsAPI placeholder)
+            if (!article.title || article.title === "[Removed]") continue;
             allEvents.push({
-              title: article.title || "",
+              title: article.title,
               description: article.description || "",
               source: article.source?.name || "Unknown",
               publishedAt: article.publishedAt || new Date().toISOString(),
@@ -96,13 +144,13 @@ async function scrapeNews(risks: Array<{ category: string; specificRisk: string;
   return allEvents;
 }
 
-// Agent 3: Scorer
+// Agent 3: Scorer — also filters news for relevance
 async function scoreRisks(
   company: string,
   risks: Array<{ category: string; specificRisk: string; description: string; countries: string[] }>,
   events: Array<{ title: string; description: string; relevantRisk: string; source: string; publishedAt: string }>
 ) {
-  const response = await groq.chat.completions.create({
+  const response = await getGroq().chat.completions.create({
     model: "llama-3.3-70b-versatile",
     temperature: 0.3,
     messages: [
@@ -110,17 +158,28 @@ async function scoreRisks(
         role: "system",
         content: `You are a geopolitical risk scoring agent. Given a company's risk factors and recent news events, score each risk.
 
-Return a JSON array of scored risks. Each item:
-- category: the risk category
-- specificRisk: the specific risk
-- score: integer 1-10 (1=minimal, 10=critical)
-- trend: "escalating" | "stable" | "de-escalating"
-- rationale: 2-3 sentence explanation citing specific events
-- countries: array of countries
+IMPORTANT: For each risk, you must also select ONLY the news events that are genuinely relevant to that specific risk and to the company "${company}".
+Discard news articles that are:
+- About unrelated companies or industries
+- Only tangentially related to the geographic region but not to the specific risk
+- Generic news that doesn't impact the company's risk profile
 
-Also compute an overallScore (weighted average, 1-10).
+Return a JSON object with:
+{
+  "overallScore": number (1-10 weighted average),
+  "scoredRisks": [
+    {
+      "category": "the risk category",
+      "specificRisk": "the specific risk",
+      "score": integer 1-10,
+      "trend": "escalating" | "stable" | "de-escalating",
+      "rationale": "2-3 sentence explanation citing specific events",
+      "countries": ["array", "of", "countries"],
+      "relevantEventIndices": [0, 3, 7]  // indices of genuinely relevant events from the events array
+    }
+  ]
+}
 
-Return JSON object: { "overallScore": number, "scoredRisks": [...] }
 Return ONLY valid JSON, no markdown.`,
       },
       {
@@ -130,10 +189,10 @@ Return ONLY valid JSON, no markdown.`,
 Risk Factors:
 ${JSON.stringify(risks, null, 2)}
 
-Recent News Events:
-${JSON.stringify(events.slice(0, 20), null, 2)}
+Recent News Events (with indices):
+${events.slice(0, 30).map((e, i) => `[${i}] ${e.title} — ${e.source} (Risk: ${e.relevantRisk})`).join("\n")}
 
-Score each risk factor.`,
+Score each risk factor and select only truly relevant events for each.`,
       },
     ],
   });
@@ -148,7 +207,7 @@ Score each risk factor.`,
 
 export async function POST(req: NextRequest) {
   try {
-    const { company } = await req.json();
+    const { company, url: companyUrl } = await req.json();
 
     if (!company) {
       return NextResponse.json({ error: "Company name required" }, { status: 400 });
@@ -163,19 +222,49 @@ export async function POST(req: NextRequest) {
         };
 
         try {
+          // Fetch company context from URL in parallel with starting
+          let companyContext = "";
+          if (companyUrl) {
+            send({ agent: "extractor", status: "running", message: `Fetching context from ${companyUrl}...` });
+            companyContext = await fetchCompanyContext(companyUrl);
+          }
+
           // Agent 1: Extract risks
           send({ agent: "extractor", status: "running", message: `Analyzing ${company} risk profile...` });
-          const risks = await extractRisks(company);
+          const risks = await extractRisks(company, companyContext);
           send({ agent: "extractor", status: "complete", message: `Found ${risks.length} risk factors`, data: risks });
 
           // Agent 2: Scrape news
           send({ agent: "scraper", status: "running", message: "Scanning news sources for relevant events..." });
-          const events = await scrapeNews(risks);
+          const events = await scrapeNews(company, risks);
           send({ agent: "scraper", status: "complete", message: `Found ${events.length} relevant events`, data: events });
 
-          // Agent 3: Score
-          send({ agent: "scorer", status: "running", message: "Scoring risks against current conditions..." });
+          // Agent 3: Score + filter news relevance
+          send({ agent: "scorer", status: "running", message: "Scoring risks and filtering relevant news..." });
           const scores = await scoreRisks(company, risks, events);
+
+          // Map events using LLM-selected indices for relevance
+          const scoredRisks = scores.scoredRisks?.map((sr: Record<string, unknown>, i: number) => {
+            const relevantIndices = (sr.relevantEventIndices as number[]) || [];
+            const filteredEvents = relevantIndices
+              .filter((idx: number) => idx >= 0 && idx < events.length)
+              .map((idx: number) => events[idx])
+              .slice(0, 3);
+
+            // Fallback: if no indices provided, match by risk name
+            const finalEvents = filteredEvents.length > 0
+              ? filteredEvents
+              : events
+                  .filter((e) => e.relevantRisk === (risks[i]?.specificRisk || sr.specificRisk))
+                  .slice(0, 3);
+
+            return {
+              ...sr,
+              events: finalEvents,
+              countries: risks[i]?.countries || sr.countries || [],
+            };
+          }) || [];
+
           send({
             agent: "scorer",
             status: "complete",
@@ -184,11 +273,7 @@ export async function POST(req: NextRequest) {
               company,
               overallScore: scores.overallScore,
               riskProfile: risks,
-              scoredRisks: scores.scoredRisks?.map((sr: Record<string, unknown>, i: number) => ({
-                ...sr,
-                events: events.filter((e) => e.relevantRisk === (risks[i]?.specificRisk || sr.specificRisk)).slice(0, 3),
-                countries: risks[i]?.countries || sr.countries || [],
-              })) || [],
+              scoredRisks,
               timestamp: new Date().toISOString(),
             },
           });
